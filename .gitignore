@@ -1,0 +1,24 @@
+# build output
+bin/
+obj/
+x64/
+ARM64/
+Debug/
+Release/
+*.dll
+*.sys
+*.pdb
+*.exp
+*.lib
+*.cat
+*.obj
+
+# visual studio
+.vs/
+*.user
+*.suo
+*.aps
+
+# OS
+.DS_Store
+Thumbs.db

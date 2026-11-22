@@ -1,6 +1,4 @@
 @echo off
-:: RhinoGPS Control Panel Launcher
-:: Auto-elevates to Admin, runs PS1 hidden
 
 NET SESSION >nul 2>&1
 if %errorLevel% NEQ 0 (

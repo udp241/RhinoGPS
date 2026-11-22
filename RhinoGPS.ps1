@@ -1,7 +1,3 @@
-# RhinoGPS Control Panel
-# Sets HKLM\SOFTWARE\RhinoGPS\Latitude and Longitude
-# Driver reads these values and reports them as GPS position
-
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 

@@ -479,7 +479,6 @@ CFixSession::RetrievePositionFromPredefinedValue(
 {
     NTSTATUS status = STATUS_SUCCESS;
 
-    // Default coordinates - downtown Miami, FL (public, non-residential)
     double latitude = 25.761700;
     double longitude = -80.191800;
 
