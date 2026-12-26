@@ -2,8 +2,14 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $regPath = "HKLM:\SOFTWARE\RhinoGPS"
-if (-not (Test-Path $regPath)) {
-    New-Item -Path $regPath -Force | Out-Null
+$inv = [System.Globalization.CultureInfo]::InvariantCulture
+$startupError = $null
+try {
+    if (-not (Test-Path $regPath)) {
+        New-Item -Path $regPath -Force -ErrorAction Stop | Out-Null
+    }
+} catch {
+    $startupError = $_.Exception.Message
 }
 
 $presets = @{
@@ -23,11 +29,31 @@ $presets = @{
     "Berlin, DE"       = @("52.520008",   "13.404954")
 }
 
+function Convert-Coord {
+    param($text, [double]$min, [double]$max)
+    $value = 0.0
+    $styles = [System.Globalization.NumberStyles]::Float
+    $text = "$text".Trim()
+    if ($text -match '^-?\d+,\d+$') { $text = $text.Replace(',', '.') }
+    if (-not [double]::TryParse($text, $styles, $inv, [ref]$value)) { return $null }
+    if ([double]::IsNaN($value) -or $value -lt $min -or $value -gt $max) { return $null }
+    return $value.ToString("0.######", $inv)
+}
+
 function Set-Coords {
     param($lat, $lon)
-    Set-ItemProperty -Path $regPath -Name "Latitude" -Value $lat
-    Set-ItemProperty -Path $regPath -Name "Longitude" -Value $lon
+    try {
+        if (-not (Test-Path $regPath)) {
+            New-Item -Path $regPath -Force -ErrorAction Stop | Out-Null
+        }
+        Set-ItemProperty -Path $regPath -Name "Latitude" -Value $lat -ErrorAction Stop
+        Set-ItemProperty -Path $regPath -Name "Longitude" -Value $lon -ErrorAction Stop
+    } catch {
+        Write-Log "Could not save coordinates: $($_.Exception.Message)"
+        return $false
+    }
     Write-Log "Set coordinates: $lat, $lon"
+    return $true
 }
 
 function Write-Log {
@@ -95,8 +121,9 @@ foreach ($city in $presets.Keys | Sort-Object) {
     $cityKey = $city
     $btn.Add_Click({
         $coords = $presets[$this.Text]
-        Set-Coords $coords[0] $coords[1]
-        $currentLabel.Text = "Current: $($coords[0]), $($coords[1])"
+        if (Set-Coords $coords[0] $coords[1]) {
+            $currentLabel.Text = "Current: $($coords[0]), $($coords[1])"
+        }
     }.GetNewClosure())
 
     $form.Controls.Add($btn)
@@ -149,8 +176,21 @@ $applyBtn.BackColor = [System.Drawing.Color]::FromArgb(60, 120, 200)
 $applyBtn.ForeColor = [System.Drawing.Color]::White
 $applyBtn.FlatStyle = "Flat"
 $applyBtn.Add_Click({
-    Set-Coords $latBox.Text $lonBox.Text
-    $currentLabel.Text = "Current: $($latBox.Text), $($lonBox.Text)"
+    $lat = Convert-Coord $latBox.Text -90 90
+    $lon = Convert-Coord $lonBox.Text -180 180
+    if ($null -eq $lat) {
+        Write-Log "Latitude must be a number between -90 and 90"
+        return
+    }
+    if ($null -eq $lon) {
+        Write-Log "Longitude must be a number between -180 and 180"
+        return
+    }
+    if (Set-Coords $lat $lon) {
+        $latBox.Text = $lat
+        $lonBox.Text = $lon
+        $currentLabel.Text = "Current: $lat, $lon"
+    }
 })
 $form.Controls.Add($applyBtn)
 
@@ -166,13 +206,14 @@ $randomBtn.Add_Click({
     $coords = $presets[$randomCity]
     $latJitter = [math]::Round(((Get-Random -Min -100 -Max 100) / 10000), 6)
     $lonJitter = [math]::Round(((Get-Random -Min -100 -Max 100) / 10000), 6)
-    $newLat = [string]([double]$coords[0] + $latJitter)
-    $newLon = [string]([double]$coords[1] + $lonJitter)
-    Set-Coords $newLat $newLon
-    $latBox.Text = $newLat
-    $lonBox.Text = $newLon
-    $currentLabel.Text = "Current: $newLat, $newLon ($randomCity)"
-    Write-Log "Randomized to $randomCity"
+    $newLat = ([math]::Max(-90, [math]::Min(90, [double]$coords[0] + $latJitter))).ToString("0.######", $inv)
+    $newLon = ([math]::Max(-180, [math]::Min(180, [double]$coords[1] + $lonJitter))).ToString("0.######", $inv)
+    if (Set-Coords $newLat $newLon) {
+        $latBox.Text = $newLat
+        $lonBox.Text = $newLon
+        $currentLabel.Text = "Current: $newLat, $newLon ($randomCity)"
+        Write-Log "Randomized to $randomCity"
+    }
 })
 $form.Controls.Add($randomBtn)
 
@@ -219,5 +260,8 @@ $form.Controls.Add($logBox)
 
 Write-Log "RhinoGPS Control Panel loaded"
 Write-Log "Driver registry path: HKLM\SOFTWARE\RhinoGPS"
+if ($startupError) {
+    Write-Log "Could not open the registry key: $startupError"
+}
 
 [void]$form.ShowDialog()
