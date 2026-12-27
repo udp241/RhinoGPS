@@ -261,7 +261,7 @@ static void mode_click(GtkButton *button, gpointer mode) {
         if (set.mode == FIXED) write_log("Mode: fixed location");
         else if (set.mode == MOVING) write_log("Mode: moving GPS receiver, %g km/h", set.speed);
         else write_log("Mode: off, programs get the normal location again");
-        if (was_off && set.mode != OFF) write_log("Reload pages that were open while it was off");
+        if (was_off && set.mode != OFF) write_log("Reload pages and reopen programs that were open while it was off");
         show_current(NULL);
     }
     show_switches();
@@ -290,6 +290,18 @@ static void undo_click(void) {
 }
 
 
+static void check_settings(void) {
+    Settings now;
+
+    if (!load_settings(&now)) return;
+    if (now.mode == set.mode && now.gpsd == set.gpsd && now.block == set.block && !strcmp(now.lat, set.lat) && !strcmp(now.lon, set.lon)) return;
+    set = now;
+    show_switches();
+    show_current(NULL);
+    write_log("Settings changed outside the panel");
+}
+
+
 static gboolean poll_driver(gpointer unused) {
     static long seen = -1;
     char line[256];
@@ -304,6 +316,7 @@ static gboolean poll_driver(gpointer unused) {
     } else {
         seen = 0;
     }
+    check_settings();
     if (set.mode == MOVING && (f = fopen(STATE, "r"))) {
         if (fscanf(f, "{\"mode\":\"Moving\",\"lat\":%lf,\"lon\":%lf", &lat, &lon) == 2) {
             sprintf(line, "Current: %.6f, %.6f (moving, %g km/h)", lat, lon, set.speed);
@@ -343,21 +356,24 @@ static GtkWidget *add_button(GtkWidget *form, const char *text, const char *clas
     return w;
 }
 
-int main(int argc, char **argv) {
+static void activate(GtkApplication *app) {
+    static GtkWidget *window;
     GtkCssProvider *provider;
-    GtkWidget *window, *form, *scroll;
+    GtkWidget *form, *scroll;
     char text[16];
     int i;
 
-    g_set_prgname("rhinogps");
-    gtk_init(&argc, &argv);
+    if (window) {
+        gtk_window_present(GTK_WINDOW(window));
+        return;
+    }
     setlocale(LC_NUMERIC, "C");
     provider = gtk_css_provider_new();
     gtk_css_provider_load_from_data(provider, css, -1, NULL);
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_USER);
     load_settings(&set);
 
-    window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    window = gtk_application_window_new(app);
     form = gtk_fixed_new();
     gtk_window_set_title(GTK_WINDOW(window), "RhinoGPS Control Panel");
     gtk_window_set_icon_name(GTK_WINDOW(window), "rhinogps");
@@ -365,7 +381,6 @@ int main(int argc, char **argv) {
     gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
     gtk_widget_set_size_request(form, 584, 656);
     gtk_container_add(GTK_CONTAINER(window), form);
-    g_signal_connect(window, "destroy", gtk_main_quit, NULL);
 
     add_label(form, "RhinoGPS", "title", 20, 15);
     current_label = add_label(form, "", "current", 20, 55);
@@ -416,6 +431,12 @@ int main(int argc, char **argv) {
 
     g_timeout_add_seconds(1, poll_driver, NULL);
     gtk_widget_show_all(window);
-    gtk_main();
-    return 0;
+}
+
+int main(int argc, char **argv) {
+    GtkApplication *app = gtk_application_new("com.udp241.rhinogps", 0);
+
+    g_set_prgname("rhinogps");
+    g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+    return g_application_run(G_APPLICATION(app), argc, argv);
 }

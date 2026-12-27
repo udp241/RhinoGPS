@@ -18,6 +18,9 @@
 #ifndef DATADIR
 #define DATADIR "/usr/local/share/rhinogps"
 #endif
+#ifndef PANEL
+#define PANEL "/usr/local/bin/rhinogps"
+#endif
 
 #define RUN_DIR      "/run/rhinogps"
 #define NMEA_SOCKET  RUN_DIR "/nmea.sock"
@@ -48,7 +51,7 @@ static const char geoclue_off[] =
 static Settings set;
 static double lat, lon, start_lat, start_lon, north, east, heading;
 static struct { int fd, live; } apps[MAX_APPS];
-static int gpsd_ok, restart_later;
+static int gpsd_ok, restart_later, last_mode;
 
 static void note(const char *fmt, ...) {
     char text[256];
@@ -69,8 +72,8 @@ static void write_state(void) {
     FILE *f = fopen(STATE ".new", "w");
 
     if (!f) return;
-    fprintf(f, "{\"mode\":\"%s\",\"lat\":%.6f,\"lon\":%.6f,\"accuracy\":%d,\"speed\":%.2f,\"heading\":%.1f}\n",
-            mode_names[set.mode], lat, lon, moving ? 3 : 10, moving ? set.speed / 3.6 : 0, heading * 180 / M_PI);
+    fprintf(f, "{\"mode\":\"%s\",\"lat\":%.6f,\"lon\":%.6f,\"accuracy\":%d,\"speed\":%.2f,\"heading\":%.1f,\"last\":\"%s\"}\n",
+            mode_names[set.mode], lat, lon, moving ? 3 : 10, moving ? set.speed / 3.6 : 0, heading * 180 / M_PI, mode_names[last_mode]);
     fclose(f);
     rename(STATE ".new", STATE);
 }
@@ -140,7 +143,7 @@ static void block(int on) {
             found = ours = 1;
             continue;
         }
-        if (ours && !strncmp(line, "127.0.0.1 ", 10)) continue;
+        if (ours && (!strncmp(line, "127.0.0.1 ", 10) || !strncmp(line, "::1 ", 4))) continue;
         if (ours && !strcmp(line, BLOCK_END)) {
             ours = 0;
             continue;
@@ -153,7 +156,7 @@ static void block(int on) {
         fprintf(out, "%s%s", newline ? "" : "\n", BLOCK_START);
         while (fgets(line, sizeof line, list))
             if (sscanf(line, " %255[a-zA-Z0-9.-]", host) == 1) {
-                fprintf(out, "127.0.0.1 %s\n", host);
+                fprintf(out, "127.0.0.1 %s\n::1 %s\n", host, host);
                 count++;
             }
         fputs(BLOCK_END, out);
@@ -177,33 +180,6 @@ static void undo_block(void) {
         note("%s had other changes too, they are in %s.before-undo", HOSTS, HOSTS);
     rename(HOSTS_SAVED, HOSTS);
     note("%s is back to how it was", HOSTS);
-}
-
-
-static int gpsd_source(char op) {
-    struct sockaddr_un addr = {AF_UNIX, GPSD_SOCKET};
-    struct timeval wait = {2, 0};
-    char reply[32];
-    int n = 0, fd = socket(AF_UNIX, SOCK_STREAM, 0);
-
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
-    if (!connect(fd, (struct sockaddr *)&addr, sizeof addr)) {
-        dprintf(fd, "%cudp://127.0.0.1:%d\r\n", op, NMEA_PORT);
-        n = read(fd, reply, sizeof reply);
-    }
-    close(fd);
-    return n > 0;
-}
-
-static void gpsd(int on) {
-    if (!on) {
-        if (gpsd_ok) gpsd_source('-');
-        gpsd_ok = 0;
-        return;
-    }
-    gpsd_ok = gpsd_source('+') || (!system("systemctl start gpsd.socket") && gpsd_source('+'));
-    if (gpsd_ok) note("gpsd has the position on port 2947");
-    else note("gpsd doesn't answer, is it installed?");
 }
 
 static void move(void) {
@@ -254,6 +230,51 @@ static int nmea(char *out) {
     return n;
 }
 
+
+static int gpsd_source(char op) {
+    struct sockaddr_un addr = {AF_UNIX, GPSD_SOCKET};
+    struct timeval wait = {2, 0};
+    char reply[32];
+    int n = 0, fd = socket(AF_UNIX, SOCK_STREAM, 0);
+
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+    if (!connect(fd, (struct sockaddr *)&addr, sizeof addr)) {
+        dprintf(fd, "%cudp://127.0.0.1:%d\r\n", op, NMEA_PORT);
+        n = read(fd, reply, sizeof reply);
+    }
+    close(fd);
+    return n > 0;
+}
+
+static void feed_gpsd(const char *text, int n) {
+    static int fd = -1;
+    struct sockaddr_in to = {AF_INET, htons(NMEA_PORT), {htonl(INADDR_LOOPBACK)}};
+
+    if (fd < 0) fd = socket(AF_INET, SOCK_DGRAM, 0);
+    sendto(fd, text, n, 0, (struct sockaddr *)&to, sizeof to);
+}
+
+static void gpsd(int on) {
+    char text[256];
+    int n;
+
+    if (!on) {
+        if (!gpsd_ok) return;
+
+        n = add_sentence(text, "GPGSA,A,1,,,,,,,,,,,,,,,");
+        n += add_sentence(text + n, "GPGSV,1,1,00");
+        n += add_sentence(text + n, "GPRMC,,V,,,,,,,,,,N");
+        feed_gpsd(text, n);
+        usleep(300000);
+        gpsd_source('-');
+        gpsd_ok = 0;
+        return;
+    }
+    gpsd_ok = gpsd_source('+') || (!system("systemctl start gpsd.socket") && gpsd_source('+'));
+    if (gpsd_ok) note("gpsd has the position on port 2947");
+    else note("gpsd doesn't answer, is it installed?");
+}
+
 static int apps_open(void) {
     int n = 0;
 
@@ -301,6 +322,7 @@ static void apply(void) {
     Settings old = set;
     struct stat st;
     double new_lat, new_lon;
+    int feed;
 
     if (stat(CONF, &st) || !memcmp(&st.st_mtim, &seen, sizeof seen)) return;
     if (!load_settings(&set) || !coordinate(set.lat, 90, &new_lat) || !coordinate(set.lon, 180, &new_lon)) {
@@ -309,6 +331,7 @@ static void apply(void) {
     }
     seen = st.st_mtim;
     set.speed = fmax(0, fmin(2000, set.speed));
+    if (set.mode != OFF) last_mode = set.mode;
 
     if (!started || new_lat != start_lat || new_lon != start_lon || set.mode != old.mode) {
         lat = start_lat = new_lat;
@@ -321,16 +344,14 @@ static void apply(void) {
         if (set.block == BLOCK_UNDO) undo_block();
         else block(set.block);
     }
-    if (set.gpsd != old.gpsd) gpsd(set.gpsd);
+    feed = set.gpsd && set.mode != OFF;
+    if (feed != (old.gpsd && old.mode != OFF)) gpsd(feed);
     started = 1;
     write_state();
 }
 
 static void tick(void) {
-    static int feed = -1;
-    struct sockaddr_in to = {AF_INET, htons(NMEA_PORT), {htonl(INADDR_LOOPBACK)}};
     char text[512];
-    int n;
 
     apply();
     if (set.mode == OFF) return;
@@ -342,30 +363,59 @@ static void tick(void) {
     for (int i = 0; i < MAX_APPS; i++)
         if (apps[i].fd >= 0 && (set.mode == MOVING || apps[i].live)) send_fix(i);
     if (!gpsd_ok) return;
-    if (feed < 0) feed = socket(AF_INET, SOCK_DGRAM, 0);
     if (time(NULL) % 10 == 0) gpsd_source('+');
-    n = nmea(text);
-    sendto(feed, text, n, 0, (struct sockaddr *)&to, sizeof to);
+    feed_gpsd(text, nmea(text));
+}
+
+static void tell_browser(const char *text) {
+    uint32_t len = strlen(text);
+
+    fwrite(&len, 4, 1, stdout);
+    fwrite(text, 1, len, stdout);
+    fflush(stdout);
+}
+
+static void open_panel(void) {
+    if (fork()) return;
+    setsid();
+    signal(SIGCHLD, SIG_DFL);
+    if (freopen("/dev/null", "r", stdin) && freopen("/dev/null", "w", stdout)) execl(PANEL, PANEL, (char *)NULL);
+    _exit(1);
+}
+
+
+static int menu_command(void) {
+    char text[64], change[32];
+    uint32_t len;
+    Settings s;
+
+    if (read(0, &len, 4) != 4 || len >= sizeof text || read(0, text, len) != len) return 0;
+    text[len] = 0;
+    if (!strcmp(text, "{\"panel\":true}")) open_panel();
+    for (int i = 0; i < 3; i++) {
+        sprintf(change, "{\"mode\":\"%s\"}", mode_names[i]);
+        if (strcmp(text, change) || !load_settings(&s)) continue;
+        s.mode = i;
+        if (!save_settings(&s)) tell_browser("{\"error\":\"Could not save the settings\"}");
+    }
+    return 1;
 }
 
 
 static int browser(void) {
-    char state[256], last[256] = "", in[64];
+    char state[256], last[256] = "";
     struct pollfd p = {0, POLLIN, 0};
-    uint32_t len;
 
+    signal(SIGCHLD, SIG_IGN);
     for (;;) {
         FILE *f = fopen(STATE, "r");
         if (!f || !fgets(state, sizeof state, f)) strcpy(state, "{\"mode\":\"Off\"}");
         if (f) fclose(f);
         if (strcmp(state, last)) {
             strcpy(last, state);
-            len = strlen(state);
-            fwrite(&len, 4, 1, stdout);
-            fwrite(state, 1, len, stdout);
-            fflush(stdout);
+            tell_browser(state);
         }
-        if (poll(&p, 1, 1000) > 0 && read(0, in, sizeof in) <= 0) return 0;
+        if (poll(&p, 1, 1000) > 0 && !menu_command()) return 0;
     }
 }
 

@@ -26,3 +26,7 @@ Thumbs.db
 # linux
 /rhinogps
 /rhinogpsd
+*.pem
+
+# test pictures
+/out/

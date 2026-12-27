@@ -206,8 +206,8 @@ $randomBtn.Add_Click({
     $coords = $presets[$randomCity]
     $latJitter = [math]::Round(((Get-Random -Min -100 -Max 100) / 10000), 6)
     $lonJitter = [math]::Round(((Get-Random -Min -100 -Max 100) / 10000), 6)
-    $newLat = ([math]::Max(-90, [math]::Min(90, [double]$coords[0] + $latJitter))).ToString("0.######", $inv)
-    $newLon = ([math]::Max(-180, [math]::Min(180, [double]$coords[1] + $lonJitter))).ToString("0.######", $inv)
+    $newLat = ([math]::Max(-90.0, [math]::Min(90.0, [double]$coords[0] + $latJitter))).ToString("0.######", $inv)
+    $newLon = ([math]::Max(-180.0, [math]::Min(180.0, [double]$coords[1] + $lonJitter))).ToString("0.######", $inv)
     if (Set-Coords $newLat $newLon) {
         $latBox.Text = $newLat
         $lonBox.Text = $newLon

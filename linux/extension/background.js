@@ -22,5 +22,6 @@ chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONT
 chrome.action.setBadgeBackgroundColor({ color: '#3c78c8' })
 chrome.runtime.onStartup.addListener(() => {})
 chrome.runtime.onInstalled.addListener(() => {})
+chrome.runtime.onUpdateAvailable.addListener(() => chrome.runtime.reload())
 chrome.alarms.onAlarm.addListener(() => driver || connect())
 connect()
