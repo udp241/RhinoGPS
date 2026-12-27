@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "RhinoGPS",
+  "description": "Gives websites the location set in the RhinoGPS control panel",
+  "version": "1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu2m0blxv7yUbTgueb0clvk6lGXr/zInNSwlKw45NVXrnXj9otHotkdlnjJ4NagFQFhtVjPP0r+htXdLDjic2g3j6Wb92DBAuzG/B5LbQOPplzUwNkOehVsWEeVTkMj7IsKkeCIJQuvwgMwTObc4j5nyiXIhQsofymniYj0fKhHf7lhjRz/lTTcym1muc3xnn5zXVvQwtBD3sxGl50z0/efOAxKnompR+LTqX8rfaGucdtVaoWt7kNAqEehRsRuDOIwkp521IMCpabdZ/RLBdp4f9YzXv0/hACSLwJJI60EHsgOEfma8OAe0e9F7ijdmC7oN6NlQofFdiIP3/nUumNwIDAQAB",
+  "icons": {"128": "icon.png"},
+  "action": {},
+  "permissions": ["alarms", "nativeMessaging", "storage"],
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["page.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    }
+  ]
+}

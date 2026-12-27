@@ -1,6 +1,6 @@
 # RhinoGPS
 
-Control panel and UMDF GNSS driver that set the location Windows reports. The panel writes latitude and longitude to `HKLM\SOFTWARE\RhinoGPS`, and the driver reads those values and hands them back as the GPS fix. If the key doesn't exist, the driver creates it with downtown Miami as the default.
+Control panel and UMDF GNSS driver that set the location Windows reports. There is a [Linux](#linux) version too. The panel writes latitude and longitude to `HKLM\SOFTWARE\RhinoGPS`, and the driver reads those values and hands them back as the GPS fix. If the key doesn't exist, the driver creates it with downtown Miami as the default.
 
 ## Usage
 
@@ -19,3 +19,36 @@ The driver source is in `gnss`. It's Microsoft's gnssUmdf sample driver with the
 3. Install it with the built `gnssUmdf.inf` (the device id is `Root\gnssUmdf`).
 
 The sample driver's own notes are in `gnss\ReadMe.md`.
+
+## Linux
+
+The same panel, made with GTK 3, and a small driver service in `linux`. The panel writes `/etc/rhinogps.conf` and the driver passes the location on to:
+
+- GeoClue, the location service Firefox and desktop programs ask
+- gpsd, for navigation programs (`gpsd Feed`)
+- Brave and Chromium, through a browser extension, because they don't use GeoClue
+
+It needs GeoClue 2.7 or newer, with a permission agent in your session. Xfce and GNOME start one. On a bare window manager run `/usr/libexec/geoclue-2.0/demos/agent`, without it GeoClue doesn't answer programs.
+
+```
+sudo apt install build-essential pkg-config libgtk-3-dev geoclue-2.0 gpsd
+make
+sudo make install
+```
+
+Only `sudo make install` asks for a password. After that, members of the `sudo` group can use the panel as it is (`sudo make install GROUP=wheel` for another group). Restart Brave and Chromium once so they pick up the extension. `sudo make uninstall` puts everything back.
+
+- Fixed gives every program the same spot, like on Windows.
+- Moving GPS is a GPS receiver that wanders around the spot at the speed next to it. Programs that only want a rough location, like weather, get nothing in this mode because GeoClue doesn't ask a GPS for that.
+- Off gives programs the normal location again. Reload pages that were open while it was off when you turn it back on.
+- Block Lookups adds the names in `linux/blocklist.txt` to `/etc/hosts`: location lookup services and common trackers. Some sites need them, for example embedded Google maps and Facebook logins. Clicking it again removes them, and Undo Block restores the file from before.
+
+None of this changes your IP address, so websites can still guess a location from that.
+
+Private windows only follow the panel if you allow the extension there in the browser's extension settings. For other Chromium browsers load `linux/extension` as an unpacked extension and copy `/etc/chromium/native-messaging-hosts/com.udp241.rhinogps.json` to that browser's folder.
+
+If AppArmor is on, GeoClue also needs this line in `/etc/apparmor.d/local/usr.libexec.geoclue` for Moving GPS:
+
+```
+/run/rhinogps/nmea.sock rw,
+```

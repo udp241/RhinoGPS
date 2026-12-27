@@ -1,0 +1,12 @@
+[Unit]
+Description=RhinoGPS location driver
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/local/sbin/rhinogpsd
+RuntimeDirectory=rhinogps
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RhinoGPS
+Comment=Set the location programs and websites get
+Exec=rhinogps
+Icon=rhinogps
+Terminal=false
+Categories=Utility;
+StartupWMClass=rhinogps

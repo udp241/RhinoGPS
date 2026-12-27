@@ -1,0 +1,7 @@
+{
+  "name": "com.udp241.rhinogps",
+  "description": "RhinoGPS",
+  "path": "/usr/local/sbin/rhinogpsd",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://nogobbnppemobaihkgoapjahfjpdiehi/"]
+}

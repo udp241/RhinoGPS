@@ -22,3 +22,7 @@ Release/
 # OS
 .DS_Store
 Thumbs.db
+
+# linux
+/rhinogps
+/rhinogpsd
