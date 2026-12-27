@@ -3,15 +3,6 @@
 #include <string.h>
 #include "rhinogps.h"
 
-const char *mode_names[] = {"Fixed", "Moving", "Off"};
-static const char *switches[] = {"Off", "On", "Undo"};
-
-static int find(const char *names[], const char *value) {
-    for (int i = 0; i < 3; i++)
-        if (!strcmp(names[i], value)) return i;
-    return 0;
-}
-
 int load_settings(Settings *s) {
     char line[128], key[16], value[16];
     int coords = 0;

@@ -49,7 +49,6 @@ static const char css[] =
     ".log scrollbar { background: #1e1e23; border: none; }"
     ".log slider { background: #505064; border: 2px solid transparent; min-width: 8px; min-height: 30px; }";
 
-static Settings set;
 static GtkWidget *current_label, *lat_box, *lon_box, *speed_box, *log_box;
 static GtkWidget *mode_buttons[3], *gpsd_button, *block_button;
 
@@ -73,7 +72,7 @@ static void write_log(const char *fmt, ...) {
     g_free(msg);
 }
 
-
+/* same as "0.######" on Windows */
 static void format_coord(char *out, double value) {
     char *p;
 
@@ -209,7 +208,7 @@ static double get_number(const char *path, const char *name) {
     return number;
 }
 
-
+/* asks GeoClue the way any other program would */
 static gpointer verify(gpointer unused) {
     char *client = NULL, *place = NULL, lat[32], lon[32], *msg;
     GError *err = NULL;
@@ -289,7 +288,7 @@ static void undo_click(void) {
     show_switches();
 }
 
-
+/* the browser menu can change the mode too */
 static void check_settings(void) {
     Settings now;
 
@@ -301,7 +300,7 @@ static void check_settings(void) {
     write_log("Settings changed outside the panel");
 }
 
-
+/* the driver's own messages, and the position while it moves */
 static gboolean poll_driver(gpointer unused) {
     static long seen = -1;
     char line[256];

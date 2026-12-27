@@ -1,10 +1,8 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
-#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,7 +33,7 @@
 #define BLOCK_END    "# === End RhinoGPS Location Blocking ===\n"
 #define MAX_APPS     8
 
-
+/* GeoClue 2.8 can hang at startup if the static source and its own lookups are both on */
 static const char geoclue_on[] =
     "[static-source]\nenable=true\n"
     "[network-nmea]\nenable=true\nnmea-socket=" NMEA_SOCKET "\n"
@@ -48,10 +46,8 @@ static const char geoclue_off[] =
     "[static-source]\nenable=false\n"
     "[network-nmea]\nenable=true\nnmea-socket=" NMEA_SOCKET "\n";
 
-static Settings set;
-static double lat, lon, start_lat, start_lon, north, east, heading;
 static struct { int fd, live; } apps[MAX_APPS];
-static int gpsd_ok, restart_later, last_mode;
+static int gpsd_ok, restart_later;
 
 static void note(const char *fmt, ...) {
     char text[256];
@@ -68,12 +64,12 @@ static void note(const char *fmt, ...) {
 }
 
 static void write_state(void) {
-    int moving = set.mode == MOVING;
+    char text[256];
     FILE *f = fopen(STATE ".new", "w");
 
     if (!f) return;
-    fprintf(f, "{\"mode\":\"%s\",\"lat\":%.6f,\"lon\":%.6f,\"accuracy\":%d,\"speed\":%.2f,\"heading\":%.1f,\"last\":\"%s\"}\n",
-            mode_names[set.mode], lat, lon, moving ? 3 : 10, moving ? set.speed / 3.6 : 0, heading * 180 / M_PI, mode_names[last_mode]);
+    state_text(text);
+    fprintf(f, "%s\n", text);
     fclose(f);
     rename(STATE ".new", STATE);
 }
@@ -101,7 +97,7 @@ static int write_geoclue_conf(const char *text) {
     return 1;
 }
 
-
+/* an /etc/geolocation that was there before is put aside while RhinoGPS is on */
 static void static_location(void) {
     char line[16] = "";
     FILE *f = fopen(GEOLOCATION, "r");
@@ -182,55 +178,7 @@ static void undo_block(void) {
     note("%s is back to how it was", HOSTS);
 }
 
-static void move(void) {
-    double step = set.speed / 3.6, radius = fmax(300, step * 120), turn = (rand() / (double)RAND_MAX - 0.5) * 0.6;
-
-    if (hypot(north, east) > radius) turn = fmax(-0.35, fmin(0.35, remainder(atan2(-east, -north) - heading, 2 * M_PI)));
-    heading = fmod(heading + turn + 2 * M_PI, 2 * M_PI);
-    north += cos(heading) * step;
-    east += sin(heading) * step;
-    lat = fmax(-90, fmin(90, start_lat + north / 111320));
-    lon = remainder(start_lon + east / (111320 * fmax(0.01, cos(start_lat * M_PI / 180))), 360);
-}
-
-static int add_sentence(char *out, const char *fmt, ...) {
-    char s[128];
-    unsigned char sum = 0;
-    va_list ap;
-
-    va_start(ap, fmt);
-    vsnprintf(s, sizeof s, fmt, ap);
-    va_end(ap);
-    for (char *p = s; *p; p++) sum ^= *p;
-    return sprintf(out, "$%s*%02X\r\n", s, sum);
-}
-
-static void angle(char *out, double value, int digits) {
-    long m = lround(fabs(value) * 6000000);
-
-    sprintf(out, "%0*ld%02ld.%05ld", digits, m / 6000000, m / 100000 % 60, m % 100000);
-}
-
-static int nmea(char *out) {
-    char la[24], lo[24], hms[16], date[8], ns = lat < 0 ? 'S' : 'N', ew = lon < 0 ? 'W' : 'E';
-    double knots = set.mode == MOVING ? set.speed / 1.852 : 0;
-    time_t now = time(NULL);
-    struct tm *t = gmtime(&now);
-    int n;
-
-    angle(la, lat, 2);
-    angle(lo, lon, 3);
-    strftime(hms, sizeof hms, "%H%M%S.00", t);
-    strftime(date, sizeof date, "%d%m%y", t);
-    n = add_sentence(out, "GPGGA,%s,%s,%c,%s,%c,1,08,2.1,0.0,M,0.0,M,,", hms, la, ns, lo, ew);
-    n += add_sentence(out + n, "GPGSA,A,3,02,05,07,12,15,21,25,29,,,,,3.0,2.1,2.1");
-    n += add_sentence(out + n, "GPGSV,2,1,08,02,41,118,42,05,63,204,45,07,22,061,37,12,35,311,40");
-    n += add_sentence(out + n, "GPGSV,2,2,08,15,18,165,35,21,52,282,43,25,28,035,38,29,12,240,33");
-    n += add_sentence(out + n, "GPRMC,%s,A,%s,%c,%s,%c,%.2f,%.1f,%s,,,A", hms, la, ns, lo, ew, knots, heading * 180 / M_PI, date);
-    return n;
-}
-
-
+/* gpsd reads the same sentences over udp, + adds that source and - takes it away */
 static int gpsd_source(char op) {
     struct sockaddr_un addr = {AF_UNIX, GPSD_SOCKET};
     struct timeval wait = {2, 0};
@@ -256,15 +204,10 @@ static void feed_gpsd(const char *text, int n) {
 
 static void gpsd(int on) {
     char text[256];
-    int n;
 
     if (!on) {
         if (!gpsd_ok) return;
-
-        n = add_sentence(text, "GPGSA,A,1,,,,,,,,,,,,,,,");
-        n += add_sentence(text + n, "GPGSV,1,1,00");
-        n += add_sentence(text + n, "GPRMC,,V,,,,,,,,,,N");
-        feed_gpsd(text, n);
+        feed_gpsd(text, nmea_lost(text));
         usleep(300000);
         gpsd_source('-');
         gpsd_ok = 0;
@@ -297,7 +240,8 @@ static void send_fix(int i) {
     if (send(apps[i].fd, text, n, MSG_DONTWAIT) < 0) drop(i);
 }
 
-
+/* an open app is switched over with fixes from the receiver, those come first in GeoClue,
+   and GeoClue is only restarted when nobody uses it anymore */
 static void switch_geoclue(int on, int starting) {
     if (!write_geoclue_conf(on ? geoclue_on : geoclue_off) && !(on && starting)) return;
     if (!on || !apps_open()) {
@@ -309,35 +253,15 @@ static void switch_geoclue(int on, int starting) {
         if (apps[i].fd >= 0) send_fix(i);
 }
 
-static int coordinate(const char *text, double max, double *out) {
-    char *end;
-
-    *out = strtod(text, &end);
-    return end != text && !*end && fabs(*out) <= max;
-}
-
 static void apply(void) {
     static struct timespec seen;
     static int started;
-    Settings old = set;
+    Settings now, old = set;
     struct stat st;
-    double new_lat, new_lon;
     int feed;
 
-    if (stat(CONF, &st) || !memcmp(&st.st_mtim, &seen, sizeof seen)) return;
-    if (!load_settings(&set) || !coordinate(set.lat, 90, &new_lat) || !coordinate(set.lon, 180, &new_lon)) {
-        set = old;
-        return;
-    }
+    if (stat(CONF, &st) || !memcmp(&st.st_mtim, &seen, sizeof seen) || !load_settings(&now) || !use_settings(&now)) return;
     seen = st.st_mtim;
-    set.speed = fmax(0, fmin(2000, set.speed));
-    if (set.mode != OFF) last_mode = set.mode;
-
-    if (!started || new_lat != start_lat || new_lon != start_lon || set.mode != old.mode) {
-        lat = start_lat = new_lat;
-        lon = start_lon = new_lon;
-        north = east = 0;
-    }
     static_location();
     if (!started || (set.mode == OFF) != (old.mode == OFF)) switch_geoclue(set.mode != OFF, !started);
     if (!started || set.block != old.block) {
@@ -359,7 +283,8 @@ static void tick(void) {
         move();
         write_state();
     }
-
+    /* an app that already got moving fixes keeps getting them after a switch to fixed,
+       GeoClue ignores the static location for 30 seconds after the last one */
     for (int i = 0; i < MAX_APPS; i++)
         if (apps[i].fd >= 0 && (set.mode == MOVING || apps[i].live)) send_fix(i);
     if (!gpsd_ok) return;
@@ -367,15 +292,7 @@ static void tick(void) {
     feed_gpsd(text, nmea(text));
 }
 
-static void tell_browser(const char *text) {
-    uint32_t len = strlen(text);
-
-    fwrite(&len, 4, 1, stdout);
-    fwrite(text, 1, len, stdout);
-    fflush(stdout);
-}
-
-static void open_panel(void) {
+void open_panel(void) {
     if (fork()) return;
     setsid();
     signal(SIGCHLD, SIG_DFL);
@@ -383,40 +300,26 @@ static void open_panel(void) {
     _exit(1);
 }
 
-
-static int menu_command(void) {
-    char text[64], change[32];
-    uint32_t len;
+int change_mode(int mode) {
     Settings s;
 
-    if (read(0, &len, 4) != 4 || len >= sizeof text || read(0, text, len) != len) return 0;
-    text[len] = 0;
-    if (!strcmp(text, "{\"panel\":true}")) open_panel();
-    for (int i = 0; i < 3; i++) {
-        sprintf(change, "{\"mode\":\"%s\"}", mode_names[i]);
-        if (strcmp(text, change) || !load_settings(&s)) continue;
-        s.mode = i;
-        if (!save_settings(&s)) tell_browser("{\"error\":\"Could not save the settings\"}");
-    }
-    return 1;
+    if (!load_settings(&s)) return 0;
+    s.mode = mode;
+    return save_settings(&s);
 }
 
+int read_state(char *out, int size) {
+    FILE *f = fopen(STATE, "r");
+    int ok = f && fgets(out, size, f);
 
-static int browser(void) {
-    char state[256], last[256] = "";
+    if (f) fclose(f);
+    return ok;
+}
+
+int wait_for_command(void) {
     struct pollfd p = {0, POLLIN, 0};
 
-    signal(SIGCHLD, SIG_IGN);
-    for (;;) {
-        FILE *f = fopen(STATE, "r");
-        if (!f || !fgets(state, sizeof state, f)) strcpy(state, "{\"mode\":\"Off\"}");
-        if (f) fclose(f);
-        if (strcmp(state, last)) {
-            strcpy(last, state);
-            tell_browser(state);
-        }
-        if (poll(&p, 1, 1000) > 0 && !menu_command()) return 0;
-    }
+    return poll(&p, 1, 1000) > 0;
 }
 
 int main(int argc, char **argv) {
@@ -427,7 +330,10 @@ int main(int argc, char **argv) {
     char in[64];
     int fd, i;
 
-    if (argc > 1 && !strncmp(argv[1], "chrome-extension:", 17)) return browser();
+    if (argc > 1 && !strncmp(argv[1], "chrome-extension:", 17)) {
+        signal(SIGCHLD, SIG_IGN);
+        return browser();
+    }
     umask(022);
     setlinebuf(stdout);
     if (argc > 1 && !strcmp(argv[1], "--undo")) {

@@ -481,6 +481,9 @@ CFixSession::RetrievePositionFromPredefinedValue(
 
     double latitude = 25.761700;
     double longitude = -80.191800;
+    double speed = 0.0;
+    double heading = 0.0;
+    ULONG accuracy = 10;
 
     HKEY hKey;
     LONG regResult;
@@ -529,6 +532,16 @@ CFixSession::RetrievePositionFromPredefinedValue(
         }
     }
 
+    // The RhinoGPS service puts the position here while it moves
+    WCHAR state[256] = { 0 };
+    DWORD stateSize = sizeof(state);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\RhinoGPS\\Now", L"State", RRF_RT_REG_SZ, NULL, state, &stateSize) == ERROR_SUCCESS)
+    {
+        swscanf_s(state, L"{\"mode\":\"Moving\",\"lat\":%lf,\"lon\":%lf,\"accuracy\":%lu,\"speed\":%lf,\"heading\":%lf",
+            &latitude, &longitude, &accuracy, &speed, &heading);
+    }
+
     *GnssFixData =
     {
         sizeof(GNSS_FIXDATA),
@@ -544,13 +557,13 @@ CFixSession::RetrievePositionFromPredefinedValue(
             latitude,
             longitude,
             0.0,
-            0.0,
-            0.0
+            speed,
+            heading
         },
         {
             sizeof(GNSS_FIXDATA_ACCURACY),
             GNSS_DRIVER_DDK_VERSION,
-            10 // Meters accuracy
+            accuracy
         }
     };
 

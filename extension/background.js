@@ -11,9 +11,10 @@ function connect() {
   })
 }
 
-function update(state) {
+async function update(state) {
   const off = state.mode == 'Off'
-  chrome.storage.session.set({ state })
+  const { started = Date.now() } = await chrome.storage.session.get('started')
+  chrome.storage.session.set({ started, state: { ...state, started } })
   chrome.action.setBadgeText({ text: off ? '' : 'on' })
   chrome.action.setTitle({ title: off ? 'RhinoGPS is off' : `RhinoGPS: ${state.lat}, ${state.lon}` })
 }

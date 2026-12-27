@@ -32,9 +32,17 @@
 
   const denied = () => make(GeolocationPositionError, { code: 1, message: 'User denied Geolocation' })
 
+  // Brave on Windows says "prompt" for every site in the first seconds after it was started.
+  // Asking then counts as ignored by the user, and after a few of those it blocks the site
+  const settled = permission => new Promise(resolve => {
+    permission.onchange = resolve
+    setTimeout(resolve, state.started + 10000 - Date.now())
+  })
+
   // the browser still asks the user, but its own search is stopped as soon as there is an answer
   async function allowed() {
     const permission = await navigator.permissions.query({ name: 'geolocation' })
+    if (permission.state == 'prompt' && navigator.userAgent.includes('Windows')) await settled(permission)
     if (permission.state != 'prompt') return permission.state == 'granted'
     return new Promise(resolve => {
       const done = ok => {

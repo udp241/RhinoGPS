@@ -6,6 +6,7 @@ ARM64/
 Debug/
 Release/
 *.dll
+*.exe
 *.sys
 *.pdb
 *.exp
