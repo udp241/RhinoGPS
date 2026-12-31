@@ -5,7 +5,11 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -Namespace Win -Name User32 -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(IntPtr type, string title);
 [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr window, bool restore);
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 '@
+try { [void][Win.User32]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch { try { [void][Win.User32]::SetProcessDPIAware() } catch {} }
+[System.Windows.Forms.Application]::EnableVisualStyles()
 $open = [Win.User32]::FindWindow([IntPtr]::Zero, "RhinoGPS Control Panel")
 if ($open -ne [IntPtr]::Zero) {
     [Win.User32]::SwitchToThisWindow($open, $true)
@@ -160,6 +164,9 @@ function Get-CurrentCoords {
 }
 
 $form = New-Object System.Windows.Forms.Form
+$form.SuspendLayout()
+$form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+$form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
 $form.Text = "RhinoGPS Control Panel"
 $form.Size = New-Object System.Drawing.Size(600, 695)
 $form.StartPosition = "CenterScreen"
@@ -410,6 +417,8 @@ $logBox.Font = New-Object System.Drawing.Font("Consolas", 9)
 $logBox.ReadOnly = $true
 $logBox.BorderStyle = "FixedSingle"
 $form.Controls.Add($logBox)
+$form.ResumeLayout($false)
+$form.PerformLayout()
 
 Write-Log "RhinoGPS Control Panel loaded"
 Write-Log "Driver registry path: HKLM\SOFTWARE\RhinoGPS"
